@@ -16,21 +16,38 @@ _INTEGRITIES = {
 def _internal_configure_extension_impl(module_ctx):
     (pybind11_bazel,) = [module for module in module_ctx.modules if module.name == "pybind11_bazel"]
     version = pybind11_bazel.version
+    is_official = version in _INTEGRITIES
 
-    # The pybind11_bazel version should typically just be the pybind11 version,
-    # but can end with ".bzl.<N>" if the Bazel plumbing was updated separately.
-    version = version.split(".bzl.")[0]
-    http_archive(
-        name = "pybind11",
-        build_file = "//:pybind11-BUILD.bazel",
-        strip_prefix = "pybind11-%s" % version,
-        url = "https://github.com/pybind/pybind11/archive/refs/tags/v%s.tar.gz" % version,
-        integrity = _INTEGRITIES.get(version),
-    )
+    if is_official:
+        # The pybind11_bazel version should typically just be the pybind11 version,
+        # but can end with ".bzl.<N>" if the Bazel plumbing was updated separately.
+        version = version.split(".bzl.")[0]
+        http_archive(
+            name = "pybind11",
+            build_file = "//:pybind11-BUILD.bazel",
+            strip_prefix = "pybind11-%s" % version,
+            url = "https://github.com/pybind/pybind11/archive/refs/tags/v%s.tar.gz" % version,
+            integrity = _INTEGRITIES[version],
+        )
+        reproducible = True
+    else:
+        # Fast-iteration mode: track fork master branch (non-hermetic).
+        # NOTE: Omitting integrity/sha256 is intentionally non-reproducible and a security risk;
+        #       it's acceptable for local iteration but not for “shipping” builds.
+        #       To force refresh when the branch moves, use `bazel sync`
+        #       (or `bazel clean --expunge` if you want to wipe all externals).
+        http_archive(
+            name = "pybind11",
+            build_file = "//:pybind11-BUILD.bazel",
+            strip_prefix = "pybind11-master",
+            url = "https://github.com/redblackbst/pybind11/archive/refs/heads/master.tar.gz",
+            # Optional: use canonical_id to force cache-miss when you want to refresh:
+            # canonical_id = module_ctx.getenv("PYBIND11_CANONICAL_ID", ""),
+        )
+        reproducible = False
 
     if bazel_features.external_deps.extension_metadata_has_reproducible:
-        return module_ctx.extension_metadata(reproducible = True)
-    else:
-        return None
+        return module_ctx.extension_metadata(reproducible = reproducible)
+    return None
 
 internal_configure_extension = module_extension(implementation = _internal_configure_extension_impl)
